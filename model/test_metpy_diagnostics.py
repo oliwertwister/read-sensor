@@ -5,10 +5,17 @@ from __future__ import annotations
 import numpy as np
 import xarray as xr
 
-import render_icon_products as products
+from read_sensor.cli.model import render_icon_products as products
 
 
-def field(values, lats, lons):
+def field(
+    values: np.ndarray[
+        tuple[int, int],
+        np.dtype[np.float32 | np.float64],
+    ],
+    lats: np.ndarray[tuple[int], np.dtype[np.float64]],
+    lons: np.ndarray[tuple[int], np.dtype[np.float64]],
+) -> xr.DataArray:
     return xr.DataArray(
         np.asarray(values, dtype=np.float32),
         coords={"latitude": lats, "longitude": lons},
@@ -59,6 +66,19 @@ def main() -> None:
     assert np.nanmean(arrays["thetae_850"]) > np.nanmean(arrays["theta_850"])
     assert np.nanmin(arrays["absolute_vorticity_500"]) > -5.0
     assert np.nanmin(arrays["shear_850_500"]) >= 0.0
+
+    mismatched = dict(grids)
+    mismatched["pmsl"] = field(
+        grids["pmsl"].values,
+        lats,
+        lons + 0.01,
+    )
+    try:
+        products.prepared_fields_from_grids(mismatched)
+    except RuntimeError as error:
+        assert "coordinates do not match" in str(error)
+    else:
+        raise AssertionError("mismatched model grid coordinates were accepted")
 
     print("MetPy diagnostics regression test: OK")
 

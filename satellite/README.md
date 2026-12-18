@@ -9,11 +9,11 @@ Each build renders a public EUMETView WMS baseline first, then optionally upgrad
 
 ### WMS baseline
 
-`render_satellite.py` publishes Geo Colour and IR 10.5 µm as raw georeferenced WebP plus decorated WebP with grid/boundaries/marker metadata. This path needs no Data Store credential and remains the fallback when native processing fails.
+`python -m read_sensor.cli.satellite.render_satellite` publishes Geo Colour and IR 10.5 µm as raw georeferenced WebP plus decorated WebP with grid/boundaries/marker metadata. This path needs no Data Store credential and remains the fallback when native processing fails. The old `satellite/render_satellite.py` script path remains as a compatibility entry point.
 
 ### Native FCI / Satpy
 
-`render_satpy.py` uses:
+`python -m read_sensor.cli.satellite.render_satpy` uses:
 
 - collection `EO:EUM:DAT:0662`;
 - Satpy reader `fci_l1c_nc`;

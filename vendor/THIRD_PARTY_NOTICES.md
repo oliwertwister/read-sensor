@@ -10,3 +10,5 @@ The geometry upload feature vendors these open-source libraries so files can be 
 Full license texts are included under `vendor/licenses/`.
 
 - **Zarrita 0.7.5** — MIT — https://github.com/manzt/zarrita.js — vendored as a lazy-loaded browser bundle for Zarr v3 reads. License: `vendor/ZARRITA_LICENSE.txt`.
+- **Leaflet 1.9.4** — BSD-2-Clause — https://github.com/Leaflet/Leaflet — copied into the generated offline demo so its maps work without a CDN. Source and license: `scripts/offline-vendor/`.
+- **Chart.js 4.4.7** — MIT — https://github.com/chartjs/Chart.js — copied into the generated offline demo so its charts work without a CDN. Source and license: `scripts/offline-vendor/`.

@@ -338,6 +338,63 @@ test("telemetry retention is hard-capped at 30 days", async () => {
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM readings").get().count, 0);
 });
 
+test("aviation station data rejects invalid coordinates and empty numeric values", async () => {
+  for (const bbox of ["100,10,110,20", "40,,60,20", "-90,10,60,20"]) {
+    const invalid = await worker.fetch(
+      request(`/api/v1/weather/airports?bbox=${encodeURIComponent(bbox)}`),
+      env,
+    );
+    assert.equal(invalid.status, 400);
+  }
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify([
+    { icaoId: "EDDB", lat: "52.5", lon: "13.5", elev: "", siteType: ["METAR"] },
+    { icaoId: "BAD1", lat: 91, lon: 13, elev: 40, siteType: ["METAR"] },
+  ]), { headers: { "content-type": "application/json" } });
+  try {
+    const response = await worker.fetch(
+      request("/api/v1/weather/airports?bbox=40,10,60,20"),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.stations.length, 1);
+    assert.equal(payload.stations[0].id, "EDDB");
+    assert.equal(payload.stations[0].elev, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("aviation and SYNOP endpoints reject malformed upstream records and invalid dates", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ stations: [] }), {
+      headers: { "content-type": "application/json" },
+    });
+    const malformedAviation = await worker.fetch(
+      request("/api/v1/weather/airports?bbox=40,10,60,20"),
+      env,
+    );
+    assert.equal(malformedAviation.status, 502);
+
+    globalThis.fetch = async () => new Response(
+      "10384,2026,2,31,21,0,AAXX 31214 10384 12345",
+      { headers: { "content-type": "text/plain" } },
+    );
+    const synop = await worker.fetch(request("/api/v1/weather/synop?station=10384"), env);
+    assert.equal(synop.status, 200);
+    assert.deepEqual(await synop.json(), {
+      wmo: "10384",
+      observation_time: null,
+      raw: null,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("model upload bearer parser accepts JWT shape without weakening ingest tokens", async () => {
   const fakeJwt = `${"a".repeat(48)}.${"b".repeat(320)}.${"c".repeat(86)}`;
   const cubeEnv = { ...env, MODEL_CUBE: new R2Bucket() };
@@ -400,6 +457,65 @@ test("model cube upload and ranged reads use the R2 gateway", async () => {
   assert.equal(Number(head.headers.get("content-length")), bytes.byteLength);
 });
 
+test("model cube uploads validate manifests, pointers, and Zarr metadata", async () => {
+  const cubeEnv = { ...env, MODEL_CUBE: new R2Bucket(), MODEL_UPLOAD_TOKEN };
+  const runId = latestStandardRunKey();
+  const runAt = `${runId.slice(0, 4)}-${runId.slice(4, 6)}-${runId.slice(6, 8)}T${runId.slice(9, 11)}:${runId.slice(11, 13)}:${runId.slice(13, 15)}Z`;
+  const manifest = {
+    version: 1,
+    format: "zarr-v3",
+    run_at: runAt,
+    forecast_hours: [0],
+    valid_times: [runAt],
+    pressure_levels_hpa: [850],
+    shape: { time: 1, pressure_level: 1, latitude: 2, longitude: 2 },
+    variables: ["temperature_2m"],
+  };
+  const manifestPath = `/api/v1/model-cube-upload/runs/${runId}/cube-manifest.json`;
+  const manifestUpload = await worker.fetch(request(manifestPath, {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${MODEL_UPLOAD_TOKEN}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(manifest),
+  }), cubeEnv);
+  assert.equal(manifestUpload.status, 201);
+
+  const pointer = {
+    version: 1,
+    run_at: runAt,
+    cube_url: `runs/${runId}/cube.zarr`,
+    manifest_url: `runs/${runId}/cube-manifest.json`,
+    shape: manifest.shape,
+    variables: manifest.variables,
+  };
+  const latestPath = "/api/v1/model-cube-upload/latest.json";
+  const pointerUpload = await worker.fetch(request(latestPath, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${MODEL_UPLOAD_TOKEN}` },
+    body: JSON.stringify(pointer),
+  }), cubeEnv);
+  assert.equal(pointerUpload.status, 201);
+
+  const badPointer = await worker.fetch(request(latestPath, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${MODEL_UPLOAD_TOKEN}` },
+    body: JSON.stringify({ ...pointer, cube_url: "runs/other/cube.zarr" }),
+  }), cubeEnv);
+  assert.equal(badPointer.status, 400);
+
+  const badMetadata = await worker.fetch(request(
+    `/api/v1/model-cube-upload/runs/${runId}/cube.zarr/zarr.json`,
+    {
+      method: "PUT",
+      headers: { authorization: `Bearer ${MODEL_UPLOAD_TOKEN}` },
+      body: JSON.stringify({ zarr_format: 2, node_type: "group" }),
+    },
+  ), cubeEnv);
+  assert.equal(badMetadata.status, 400);
+});
+
 test("model runs manifest lists recent immutable R2 runs without scanning cube objects", async () => {
   const r2 = new R2Bucket();
   const cubeEnv = { ...env, MODEL_CUBE: r2, MODEL_UPLOAD_TOKEN };
@@ -415,9 +531,15 @@ test("model runs manifest lists recent immutable R2 runs without scanning cube o
     const runAt = `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}T${id.slice(9, 11)}:00:00Z`;
     const manifest = {
       version: 1,
+      format: "zarr-v3",
       run_at: runAt,
-      forecast_hours: [index, index + 1, index + 2],
-      valid_times: [runAt],
+      forecast_hours: [0, 1, 2],
+      valid_times: index === 0
+        ? [runAt]
+        : [0, 1, 2].map((lead) =>
+          new Date(Date.parse(runAt) + lead * 60 * 60 * 1000).toISOString(),
+        ),
+      pressure_levels_hpa: [850, 700, 500],
       shape: { time: 3, latitude: 649, longitude: 1097, pressure_level: 3 },
       variables: ["temperature_2m", "pmsl"],
     };
@@ -440,6 +562,9 @@ test("model runs manifest lists recent immutable R2 runs without scanning cube o
   assert.equal(payload.runs[0].cube_url, `runs/${ids[2]}/cube.zarr`);
   assert.equal(payload.runs[0].manifest_url, `runs/${ids[2]}/cube-manifest.json`);
   assert.deepEqual(payload.runs[0].variables, ["temperature_2m", "pmsl"]);
+
+  const withMalformed = await worker.fetch(request("/api/v1/model-runs?limit=3"), cubeEnv);
+  assert.equal((await withMalformed.json()).count, 2);
 
   const invalid = await worker.fetch(request("/api/v1/model-runs?limit=99"), cubeEnv);
   assert.equal(invalid.status, 400);

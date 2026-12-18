@@ -97,10 +97,12 @@
       preferCanvas: true,
       worldCopyJump: false,
     });
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 18,
-      attribution: "&copy; OpenStreetMap contributors",
-    }).addTo(map);
+    if (!window.READ_SENSOR_CONFIG?.offlineDemo) {
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18,
+        attribution: "&copy; OpenStreetMap contributors",
+      }).addTo(map);
+    }
     makePanes(map);
     map.fitBounds(meta.bounds, { padding: [8, 8] });
     map.on("mousemove", (event) => {
@@ -318,6 +320,9 @@
   }
 
   function activeLayerDescription(def) {
+    if (window.READ_SENSOR_CONFIG?.offlineDemo && def.kind === "satellite") {
+      return "Synthetic toy image; not satellite data.";
+    }
     if (def.id === "satellite_geocolour") {
       return def.source_kind === "native-derived"
         ? "Natural-colour image derived from FCI Level-1c data."

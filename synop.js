@@ -491,10 +491,12 @@
   function initMap() {
     if (state.map) return;
     state.map = L.map("synopMap", { zoomControl: true, fadeAnimation: false, worldCopyJump: true }).setView([20, 0], 2);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "© OpenStreetMap contributors",
-    }).addTo(state.map);
+    if (!window.READ_SENSOR_CONFIG?.offlineDemo) {
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "© OpenStreetMap contributors",
+      }).addTo(state.map);
+    }
     state.markers = L.layerGroup().addTo(state.map);
     L.control.scale({ imperial: false, position: "bottomleft" }).addTo(state.map);
     state.map.on("moveend zoomend", renderMapStations);

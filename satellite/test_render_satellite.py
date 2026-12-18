@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import tempfile
 from pathlib import Path
 
 from PIL import Image
+from typer.testing import CliRunner
 
-import render_satellite as sat
+from read_sensor.cli.satellite import render_satellite as sat
+
+runner = CliRunner()
 
 
 def digest(path: Path) -> str:
@@ -49,7 +51,6 @@ def main() -> None:
         old_latest_times = sat.latest_times
         old_fetch_bytes = sat.fetch_bytes
         old_wms_image = sat.wms_image
-        old_argv = sys.argv[:]
         try:
             sat.latest_times = lambda: {key: previous["products"][key]["observed_at"] for key in sat.PRODUCTS}
             sat.fetch_bytes = lambda url, **kwargs: json.dumps({
@@ -59,13 +60,12 @@ def main() -> None:
                 }],
             }).encode() if url == sat.COUNTRIES_URL else (_ for _ in ()).throw(RuntimeError("simulated upstream failure"))
             sat.wms_image = lambda layer, observed_at: (_ for _ in ()).throw(RuntimeError("simulated malformed WMS image"))
-            sys.argv = ["render_satellite.py", "--output", str(output)]
-            sat.main()
+            result = runner.invoke(sat.app, ["--output", str(output)])
+            assert result.exit_code == 0, result.output
         finally:
             sat.latest_times = old_latest_times
             sat.fetch_bytes = old_fetch_bytes
             sat.wms_image = old_wms_image
-            sys.argv = old_argv
 
         after = {name: digest(output / name) for name in tracked}
         metadata = json.loads((output / "latest.json").read_text(encoding="utf-8"))

@@ -1,0 +1,21 @@
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"read_sensor/cli/model/render_icon_synoptic.py" = ["E402"]
+"read_sensor/cli/satellite/manage_history.py" = ["E402"]
+"read_sensor/cli/satellite/render_satellite.py" = ["E402"]
+"read_sensor/cli/satellite/render_satpy.py" = ["E402"]
+"read_sensor/cli/synop/update_live.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.13"
+check_untyped_defs = true
+ignore_missing_imports = true
+files = [
+    "read_sensor/cli/collector.py",
+    "read_sensor/cli/model/render_icon_synoptic.py",
+]

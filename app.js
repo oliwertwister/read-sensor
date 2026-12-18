@@ -826,7 +826,9 @@ function weatherCard(label, value) {
 }
 
 async function loadWeather() {
-  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  const url = config.offlineDemo
+    ? new URL("/api/v1/weather/forecast", config.apiBase)
+    : new URL("https://api.open-meteo.com/v1/forecast");
   url.search = new URLSearchParams({
     latitude: "52.52",
     longitude: "13.405",
@@ -848,7 +850,9 @@ async function loadWeather() {
     );
     const updated = document.createElement("p");
     updated.className = "muted";
-    updated.textContent = `Updated ${current.time}`;
+    updated.textContent = config.offlineDemo
+      ? "Synthetic local weather value · not a current observation or forecast."
+      : `Updated ${current.time}`;
     $("weatherDetail").replaceChildren(cards, updated);
   } catch (error) {
     console.error("weather_failed", error);
@@ -1007,7 +1011,9 @@ async function loadAviationWeather(station = aviationState.station) {
     if (!$("airportSearch").matches(":focus")) $("airportSearch").value = airportDisplayName(info);
     const source = document.createElement("p");
     source.className = "muted wx-source";
-    source.textContent = `Aviation Weather Center Data API · ${info.icao || info.id} · times in UTC.`;
+    source.textContent = config.offlineDemo
+      ? `Synthetic local fixture · ${info.icao || info.id} · not an aviation observation or forecast.`
+      : `Aviation Weather Center Data API · ${info.icao || info.id} · times in UTC.`;
     root.replaceChildren(metarPanel(data.metar, info), tafPanel(data.taf, info), source);
   } catch (error) {
     console.error("aviation_weather_failed", error);
@@ -1061,10 +1067,12 @@ async function loadAviationMapStations() {
 function initAviationMap() {
   if (aviationState.map) return;
   aviationState.map = L.map("aviationMap", { zoomControl: true, fadeAnimation: false }).setView([51.0, 10.4], 6);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "© OpenStreetMap contributors",
-  }).addTo(aviationState.map);
+  if (!config.offlineDemo) {
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "© OpenStreetMap contributors",
+    }).addTo(aviationState.map);
+  }
   aviationState.markers = L.layerGroup().addTo(aviationState.map);
   L.control.scale({ imperial: false, position: "bottomleft" }).addTo(aviationState.map);
   aviationState.map.on("moveend zoomend", () => {
@@ -1107,6 +1115,12 @@ const ICON_PRODUCTS = {
 };
 function updateIconChart() {
   const product = $("iconProduct").value; const period = $("iconPeriod").value; const meta = ICON_PRODUCTS[product];
+  if (config.offlineDemo) {
+    $("iconChart").src = "demo/model-chart.svg";
+    $("iconChart").alt = `Synthetic offline illustration for ${meta.label}`;
+    $("iconCaption").textContent = `${meta.label} · ${$("iconPeriod").selectedOptions[0].textContent} · synthetic local demo image, not a forecast.`;
+    return;
+  }
   const base = "https://opendata.dwd.de/weather/charts/forecasts/icon/eu_nest/ce/";
   const name = `Z__C_EDZW_LATEST_nwv01%2Cicoeu_${product}_ce_N_${period}_${meta.suffix}_LATEST_WV11.png`;
   $("iconChart").src = base + name;
@@ -1154,7 +1168,7 @@ async function loadIconSynoptic() {
   try {
     const meta = await fetchJsonRetry(`model/latest.json?t=${Date.now()}`);
     const imageVersion = encodeURIComponent(meta.generated_at || meta.valid_at || Date.now());
-    const candidate = `model/synoptic.webp?v=${imageVersion}`;
+    const candidate = `model/synoptic.${config.offlineDemo ? "png" : "webp"}?v=${imageVersion}`;
     await preloadImage(candidate);
     chart.src = candidate;
     $("iconRunTime").textContent = iconTime(meta.run_at);
@@ -1162,7 +1176,12 @@ async function loadIconSynoptic() {
     $("iconValidTime").textContent = iconTime(meta.valid_at);
     $("iconSatelliteTime").textContent = iconTime(meta.satellite_observed_at);
     $("iconGridSpacing").textContent = meta.grid_spacing_degrees == null ? "—" : `${meta.grid_spacing_degrees}°`;
-    $("iconDerivedCaption").textContent = `White contours: PMSL every ${meta.pressure_contour_interval_hpa ?? 4} hPa · black contours: 2 m temperature every ${meta.temperature_contour_interval_degrees_celsius ?? 4} degrees_celsius · arrows: 10 m wind · ICON valid ${iconTime(meta.valid_at)} · satellite observed ${iconTime(meta.satellite_observed_at)}.`;
+    chart.alt = config.offlineDemo
+      ? "Synthetic local weather-like raster illustration"
+      : "ICON-EU isobars, isotherms and wind over Meteosat FCI imagery";
+    $("iconDerivedCaption").textContent = config.offlineDemo
+      ? "Synthetic colour pattern for interface testing; it is not model output, a satellite image, or an observation."
+      : `White contours: PMSL every ${meta.pressure_contour_interval_hpa ?? 4} hPa · black contours: 2 m temperature every ${meta.temperature_contour_interval_degrees_celsius ?? 4} degrees_celsius · arrows: 10 m wind · ICON valid ${iconTime(meta.valid_at)} · satellite observed ${iconTime(meta.satellite_observed_at)}.`;
     const valid = new Date(meta.valid_at || "");
     const deltaMinutes = Number.isNaN(valid.getTime()) ? NaN : Math.round((valid.getTime() - Date.now()) / 60000);
     const absMinutes = Math.abs(deltaMinutes);
@@ -1383,9 +1402,11 @@ function renderSatellite() {
   renderSatelliteTime("satGenerated", "satGeneratedUtc", satelliteMeta.generated_at);
   $("satCadence").textContent = `~${satelliteMeta.nominal_cadence_minutes || 10} min`;
   $("satProcessing").textContent = product.method || satelliteMeta.boundary_overlay || "Satellite product resampled to the dashboard Europe grid.";
-  $("satSource").textContent = satelliteMeta.backend === "satpy-native-fci-l1c"
-    ? "EUMETSAT Data Store · native FCI Level-1c"
-    : "EUMETSAT EUMETView · WMS image";
+  $("satSource").textContent = satelliteMeta.backend === "offline-toy"
+    ? "Synthetic local fixture · not satellite data"
+    : satelliteMeta.backend === "satpy-native-fci-l1c"
+      ? "EUMETSAT Data Store · native FCI Level-1c"
+      : "EUMETSAT EUMETView · WMS image";
   $("satAboutText").textContent = product.definition
     ? product.definition
     : "Meteosat Third Generation FCI imagery. The coordinate grid and country boundaries use the same requested WGS84 / CRS:84 extent as the image.";
@@ -1572,19 +1593,81 @@ function refreshMapDecorations() {
 
 function initMap() {
   state.map = L.map("leafletMap", { zoomControl: true, fadeAnimation: false }).setView([52.52, 13.405], 10);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "© OpenStreetMap contributors",
-  }).addTo(state.map);
+  if (!config.offlineDemo) {
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "© OpenStreetMap contributors",
+    }).addTo(state.map);
+  }
   state.mapGrid = L.layerGroup().addTo(state.map);
   window.GeometryUI?.attachToMap(state.map);
   L.circleMarker([52.52, 13.405], {radius:7,weight:2,fillOpacity:.9}).addTo(state.map).bindPopup("Berlin");
   L.circleMarker([52.3667,13.5033], {radius:6,weight:2,fillOpacity:.9}).addTo(state.map).bindPopup("BER · EDDB");
+  if (config.offlineDemo) {
+    fetch("demo/berlin-toy.geojson")
+      .then((response) => {
+        if (!response.ok) throw new Error(`Toy geometry HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((geometry) => L.geoJSON(geometry, {
+        style: { color: "#7c3aed", weight: 2, fillOpacity: 0.1 },
+        onEachFeature(feature, layer) {
+          layer.bindTooltip(`${feature.properties.name} · synthetic`);
+        },
+      }).addTo(state.map));
+  }
   L.control.scale({imperial:false, position:"bottomleft"}).addTo(state.map);
   state.map.on("moveend zoomend resize", refreshMapDecorations);
   refreshMapDecorations();
 }
 async function init() {
+  if (config.offlineDemo) {
+    document.body.classList.add("offline-demo");
+    $("iconTitle").textContent = "Weather-model interface · toy data";
+    $("iconInteractiveTitle").textContent = "Toy raster/vector map";
+    $("iconDerivedTitle").textContent = "Toy raster preview";
+    $("iconReferenceTitle").textContent = "Synthetic chart illustration";
+    document.querySelector("#models > .model-heading p").textContent =
+      "Locally generated weather-like numbers and drawings; not a forecast or observed weather.";
+    document.querySelector("#models .icon-secondary-products > summary small").textContent =
+      "Synthetic chart illustration and toy raster preview.";
+    document.querySelector("#models .icon-reference .model-heading p").textContent =
+      "Generated SVG for testing the chart display; it is not a DWD product or forecast.";
+    document.querySelector("#models .icon-derived-heading p").textContent =
+      "Generated PNG and numeric grid used to test raster, vector and point-query controls.";
+    document.querySelector("#map .map-heading p").textContent =
+      "Synthetic coordinate grid with toy Berlin test regions; not a street map.";
+    document.querySelector("#map .map-foot").textContent =
+      "The grid and polygons are synthetic. Coordinates use WGS84; no OpenStreetMap data is loaded.";
+    const metaLabels = document.querySelectorAll("#models .icon-meta-pill small");
+    ["Synthetic time origin", "Toy image generated", "Toy grid spacing"].forEach((label, index) => {
+      if (metaLabels[index]) metaLabels[index].textContent = label;
+    });
+    const sourceItems = document.querySelectorAll("#models .icon-source-key > span");
+    const sourceLabels = [
+      ["Synthetic numeric fields", "Local Float32 grids · queryable"],
+      ["Satellite-style raster", "Generated colour pattern · not an observation"],
+      ["Raster and vector layers", "Local PNG and GeoJSON test files"],
+      ["Chart illustration", "Local SVG · not a weather chart"],
+    ];
+    sourceLabels.forEach(([title, description], index) => {
+      const titleNode = sourceItems[index]?.querySelector("b");
+      const descriptionNode = sourceItems[index]?.querySelector("small");
+      if (titleNode) titleNode.textContent = title;
+      if (descriptionNode) descriptionNode.textContent = description;
+    });
+    const modelTab = document.querySelector('nav button[data-tab="models"]');
+    if (modelTab) modelTab.textContent = "Model fields (toy)";
+    const weatherSource = document.querySelector(".wx-source");
+    if (weatherSource) {
+      weatherSource.textContent = "Synthetic weather values are generated locally; they are not current observations or forecasts.";
+    }
+    const banner = document.createElement("aside");
+    banner.className = "offline-demo-banner";
+    banner.setAttribute("role", "status");
+    banner.textContent = "OFFLINE TOY DATA — synthetic sensor, weather, raster and vector fixtures; no live services or map tiles are used.";
+    document.querySelector("main")?.prepend(banner);
+  }
   initTabs();
   initSensorModes();
   initSensorChartControls();

@@ -5,7 +5,7 @@
 
 ## Current time model
 
-`render_icon_products.py` selects the freshest complete ICON-EU run and normally publishes three complete valid times from that run: previous, current and next. `--time-radius` controls the bounded window.
+`python -m read_sensor.cli.model.render_icon_products` selects the freshest complete ICON-EU run and normally publishes three complete valid times from that run: previous, current and next. `--time-radius` controls the bounded window. The old `model/render_icon_products.py` script path remains as a compatibility entry point.
 
 The browser changes all active current-run layers together across this shared time dimension.
 

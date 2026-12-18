@@ -70,25 +70,78 @@ gh run watch
 
 Web UI: **Actions → Deploy GitHub Pages → Run workflow**.
 
-A full run tests frontend/Worker code, refreshes SYNOP, renders WMS + optional native FCI, renders ICON-EU + Zarr, uploads accepted model cubes to R2 through OIDC, builds the monitor, applies storage guards and deploys Pages.
+A normal run checks frontend JavaScript syntax and runs the Worker tests, refreshes SYNOP observations (standard coded reports of surface weather from weather stations), renders the satellite and ICON-EU products, uploads an accepted model cube through the Worker to R2 using a short-lived GitHub identity token, builds the monitor, applies storage guards and deploys Pages. Native FCI processing is attempted only when its credentials are configured and its dependencies install successfully.
 
-Markdown-only pushes use the lightweight **Check documentation** workflow instead of the weather pipeline.
+The Worker requests the same workflow every 15 minutes with `satellite_only=true`. Despite that input name, this mode does not limit the work to satellite imagery: it still refreshes the station observations, renders satellite and ICON-EU products, uploads the model cube, builds the monitor and deploys Pages. It skips the Worker/frontend checks and the two Python tests for the station list and live-observation update. Pushes to `main` and ordinary manual runs execute those checks.
+
+Documentation is written and updated manually; the repository has no automatic documentation generator. Markdown-only pushes run the lightweight **Check documentation** workflow instead of the weather pipeline. It checks Markdown links and image links in tracked Markdown files. For links to repository files, it checks only that the destination file exists. It does not request web addresses, test whether a link's `#heading` exists, or compare the written explanation with the program. A green result therefore means the checked local file links resolve, not that every link or statement is correct.
 
 ## Local validation
 
 Use Python 3.13 and Node.js 24. The same portable runner works on macOS, Linux and Windows:
 
 ```text
-python scripts/verify.py --profile portable
+python -m pip install --require-hashes -r requirements-cli.txt
+python -m read_sensor.cli.scripts.verify --profile portable
 ```
 
-With `uv`, the scientific integration tests can run without maintaining a project-local virtualenv:
+The locked CLI dependencies include Typer, used by the repository's Python command-line tools.
+Install them once in the Python environment used to run those commands; the offline dashboard
+then starts without downloading packages or contacting live services.
+
+The portable profile checks local Markdown links and whitespace, parses tracked Python
+files, tests the station list and live-observation update, checks JavaScript syntax, tests
+SYNOP report decoding and map density, validates local GeoJSON file structure, and runs
+Worker tests for request validation and malformed weather-provider responses. It does not
+exercise the dashboard in a browser, download live weather inputs, test the production
+identity exchange, or deploy the site.
+
+## Offline local dashboard
+
+To develop the browser interface without live services, credentials, or an internet
+connection, run:
+
+```bash
+python -m read_sensor.cli.scripts.offline_demo
+```
+
+This creates an ignored `.offline-demo/` copy of the site, generates synthetic sensor,
+weather, satellite-style raster, model raster, GeoJSON vector, and numerical-grid data,
+then serves that copy at `http://127.0.0.1:8765/`. Open the URL in a browser. The demo
+uses the vendored Leaflet and Chart.js libraries, does not request online map tiles, and
+serves mock sensor/weather responses from the same local server. Its banner labels the
+content as toy data. The local map background is only a coordinate grid, not a real map.
+The numerical model archive is intentionally unavailable; its selectors report no saved
+runs.
+
+Stop the server with Ctrl-C. To only regenerate the local files without starting a
+server, run `python -m read_sensor.cli.scripts.offline_demo --generate-only`. To choose another output
+folder or port, use `--site PATH` or `--port NUMBER`. The generated folder is ignored by
+Git and is not staged by the Pages workflow; commit application/source changes as usual,
+not the generated toy products.
+
+The demo tests exercise fixture generation and its local API:
+
+```bash
+python scripts/test_offline_demo.py
+```
+
+This tests local dashboard behavior only. It does not test live providers, actual
+meteorological calculations, Cloudflare resources, deployment credentials, or production
+publishing.
+
+With `uv`, run the model and satellite checks that require extra Python packages without maintaining a project-local virtual environment:
 
 ```text
-uv run --python 3.13 \
-  --with-requirements model/requirements.txt \
-  python scripts/verify.py --profile integration
+uv run --no-project --python 3.13 \
+  --with-requirements requirements-cli.txt \
+  --with-requirements model/requirements-ci.txt \
+  python -m read_sensor.cli.scripts.verify --profile integration
 ```
+
+The `integration` profile runs six offline test files: weather-field calculations on sample model data (using MetPy, a Python weather-calculation package); checks that model grids use matching coordinates and that cube inputs have valid shapes; forecast-download retry behavior; preservation of previous satellite images after a simulated update failure; removal of duplicate or excess saved image history; and CLI help and input-validation checks for model rendering commands. It does not run the portable checks, fetch live weather data, test native satellite processing, or deploy the site. Run the portable command above as well, or use `--profile all` to run both sets of checks.
+
+The dependency input files end in `.in`; the matching `.txt` files contain fully resolved package versions and hashes. CI installs from those lock files and checks that they remain synchronized with their inputs. Python CI also runs Ruff for common code errors and Mypy on the collector and forecast renderer. That Mypy scope checks function bodies but is not a full-repository guarantee that every function has type annotations. Download and upload thread pools remain bounded because they wait on network I/O; no asynchronous or multi-process design is introduced without a compatible I/O interface or measured CPU bottleneck.
 
 See [`CROSS_PLATFORM.md`](CROSS_PLATFORM.md) for the Linux workstation, GitHub OS matrix, platform boundaries and future Windows/Linux host plan.
 
@@ -96,14 +149,14 @@ Local rendering:
 
 ```bash
 mkdir -p synop/output satellite/output model/output
-python synop/update_live.py --catalog synop/stations.json --output synop/output/live.json
-python satellite/render_satellite.py --output satellite/output
+python -m read_sensor.cli.synop.update_live --catalog synop/stations.json --output synop/output/live.json
+python -m read_sensor.cli.satellite.render_satellite --output satellite/output
 
 export EUMETSAT_CONSUMER_KEY='...'
 export EUMETSAT_CONSUMER_SECRET='...'
-python satellite/render_satpy.py --output satellite/output
+python -m read_sensor.cli.satellite.render_satpy --output satellite/output
 
-python model/render_icon_products.py \
+python -m read_sensor.cli.model.render_icon_products \
   --output model/output \
   --background satellite/output/geocolour.webp \
   --skip-zarr
@@ -113,18 +166,21 @@ Omit the EUMETSAT variables/native command to test WMS-only fallback. Omit `--sk
 
 ## Sensor computer
 
-Requires `osx-cpu-temp`, deployed Worker/D1 and authenticated Wrangler:
+Requires Python 3.13, `osx-cpu-temp`, a deployed Worker/D1 and authenticated Wrangler.
+`install-schedule.sh` creates a private virtual environment and installs the hash-locked
+Typer CLI dependencies for the collector.
 
 ```bash
 ./register-device.sh sensor-node-01 \
   https://read-sensor-api.read-sensor.workers.dev \
   "$HOME/.config/read-sensor/collector.env"
 
-./publish.sh
 ./install-schedule.sh
 ```
 
-The LaunchAgent publishes every five minutes. The raw bearer token remains only in the protected local config.
+The LaunchAgent publishes every five minutes and runs one immediate sample when installed.
+After setup, `./publish.sh` can publish a sample manually. The raw bearer token remains only
+in the protected local config.
 
 ## Verify a deployment
 

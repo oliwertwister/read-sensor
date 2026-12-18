@@ -1,0 +1,4 @@
+-r requirements-cli.in
+mypy==2.5.0
+ruff==0.17.8
+uv==0.13.10

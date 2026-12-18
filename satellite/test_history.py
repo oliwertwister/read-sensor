@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from manage_history import archive, load_index
+from read_sensor.cli.satellite.manage_history import archive, load_index
 
 
 class SatelliteHistoryTest(unittest.TestCase):
@@ -22,7 +22,7 @@ class SatelliteHistoryTest(unittest.TestCase):
         }
         (output / "latest.json").write_text(json.dumps(metadata), encoding="utf-8")
 
-    def test_archive_deduplicates_and_prunes_to_limit(self):
+    def test_archive_deduplicates_and_prunes_to_limit(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             times = [f"2026-09-22T0{hour}:00:00Z" for hour in range(5)]

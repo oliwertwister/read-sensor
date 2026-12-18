@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   deploy:
+    timeout-minutes: 60
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -36,7 +37,7 @@ jobs:
       MONITOR_STEP_DIR: monitor/raw/steps
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Initialize deployment monitor
         run: |
@@ -59,7 +60,7 @@ jobs:
 
       - name: Set up Node.js
         if: github.event_name == 'push' || inputs.satellite_only != true
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
       - name: Test Worker
@@ -79,13 +80,17 @@ jobs:
           node synop/test_decode.js
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: |
+            requirements-cli.txt
             model/requirements.txt
             satellite/requirements-native.txt
+
+      - name: Install locked CLI dependencies
+        run: python -m pip install --disable-pip-version-check --require-hashes -r requirements-cli.txt
 
       - name: Build live SYNOP map layer
         run: |
@@ -93,13 +98,13 @@ jobs:
             python synop/test_update_synop.py
             python synop/test_update_live.py
           fi
-          python monitor/run_with_metrics.py --name "SYNOP refresh" -- python synop/update_live.py --catalog synop/stations.json --output synop/output/live.json
+          python -m read_sensor.cli.monitor.run_with_metrics --name "SYNOP refresh" -- python -m read_sensor.cli.synop.update_live --catalog synop/stations.json --output synop/output/live.json
 
       - name: Install geospatial render dependencies
         run: |
-          python -m pip install --disable-pip-version-check --quiet -r model/requirements.txt
-          python model/test_metpy_diagnostics.py
-          python -m py_compile satellite/render_satpy.py
+          python -m pip install --disable-pip-version-check --require-hashes -r model/requirements.txt
+          python -m model.test_metpy_diagnostics
+          python -m py_compile read_sensor/cli/satellite/render_satpy.py
 
       - name: Hydrate last known-good Meteosat products
         run: |
@@ -117,11 +122,11 @@ jobs:
 
       - name: Test Meteosat fallback and history handling
         run: |
-          python satellite/test_render_satellite.py
+          python -m satellite.test_render_satellite
           python satellite/test_history.py
 
       - name: Render latest Meteosat products
-        run: python monitor/run_with_metrics.py --name "EUMETView WMS baseline" -- python satellite/render_satellite.py --output satellite/output
+        run: python -m read_sensor.cli.monitor.run_with_metrics --name "EUMETView WMS baseline" -- python -m read_sensor.cli.satellite.render_satellite --output satellite/output
 
       - name: Upgrade Meteosat products with native FCI via Satpy when credentials are available
         env:
@@ -132,27 +137,28 @@ jobs:
             echo "Native FCI/Satpy path skipped: EUMETSAT Data Store credentials are not configured."
             exit 0
           fi
-          if ! python -m pip install --disable-pip-version-check --quiet -r satellite/requirements-native.txt; then
+          if ! python -m pip install --disable-pip-version-check --require-hashes -r satellite/requirements-native.txt; then
             echo "::warning::Satpy dependency installation failed; keeping the WMS satellite products."
             exit 0
           fi
-          if ! python monitor/run_with_metrics.py --name "Native FCI / Satpy" -- python satellite/render_satpy.py --output satellite/output; then
+          python -m read_sensor.cli.satellite.render_satpy --help >/dev/null
+          if ! python -m read_sensor.cli.monitor.run_with_metrics --name "Native FCI / Satpy" -- python -m read_sensor.cli.satellite.render_satpy --output satellite/output; then
             echo "::warning::Native FCI/Satpy refresh failed; keeping the WMS satellite products."
           fi
 
       - name: Hydrate previous satellite snapshots
         run: |
-          python satellite/manage_history.py hydrate \
+          python -m read_sensor.cli.satellite.manage_history hydrate \
             --output satellite/output \
             --base-url https://oliwertwister.github.io/read-sensor/satellite \
             --max-snapshots 3 \
             --exclude-current
 
       - name: Archive current satellite snapshot
-        run: python satellite/manage_history.py archive --output satellite/output --max-snapshots 4
+        run: python -m read_sensor.cli.satellite.manage_history archive --output satellite/output --max-snapshots 4
 
       - name: Render quantitative ICON-EU static and interactive products
-        run: python monitor/run_with_metrics.py --name "ICON-EU / MetPy render" -- python model/render_icon_products.py --output model/output --background satellite/output/geocolour.webp
+        run: python -m read_sensor.cli.monitor.run_with_metrics --name "ICON-EU / MetPy render" -- python -m read_sensor.cli.model.render_icon_products --output model/output --background satellite/output/geocolour.webp
 
       - name: Publish Zarr cube to R2 with GitHub OIDC
         env:
@@ -163,7 +169,7 @@ jobs:
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=read-sensor-r2-upload")
           MODEL_UPLOAD_TOKEN=$(python -c 'import json,sys; print(json.load(sys.stdin)["value"])' <<< "$OIDC_JSON")
           export MODEL_UPLOAD_TOKEN
-          python monitor/run_with_metrics.py --name "R2 Zarr publish" -- python model/upload_zarr_cube.py
+          python -m read_sensor.cli.monitor.run_with_metrics --name "R2 Zarr publish" -- python -m read_sensor.cli.model.upload_zarr_cube
 
       - name: Stage public files
         run: |
@@ -180,7 +186,7 @@ jobs:
           cp synop/output/live.json _site/synop/live.json
 
       - name: Build deployment data monitor
-        run: python monitor/build_monitor.py --site _site --cube model/output/cube.zarr --output _site/monitor/latest.json
+        run: python -m read_sensor.cli.monitor.build_monitor --site _site --cube model/output/cube.zarr --output _site/monitor/latest.json
 
       - name: Guard free-tier storage limits
         run: |
@@ -198,13 +204,13 @@ jobs:
           fi
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: _site
 
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

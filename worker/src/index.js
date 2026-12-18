@@ -298,23 +298,42 @@ function validAviationStation(value) {
   return typeof value === "string" && /^[A-Z0-9]{3,8}$/.test(value);
 }
 
+function finiteUpstreamNumber(value) {
+  if (
+    typeof value !== "number" &&
+    (typeof value !== "string" || value.trim() === "")
+  ) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function normalizedAviationStation(station) {
   if (!station || typeof station !== "object") return null;
   const id = String(station.icaoId || station.id || "").toUpperCase();
-  const lat = Number(station.lat);
-  const lon = Number(station.lon);
-  if (!validAviationStation(id) || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  const siteType = Array.isArray(station.siteType) ? station.siteType : [];
+  const lat = finiteUpstreamNumber(station.lat);
+  const lon = finiteUpstreamNumber(station.lon);
+  if (
+    !validAviationStation(id) || lat === null || lon === null ||
+    lat < -90 || lat > 90 || lon < -180 || lon > 180
+  ) return null;
+  const siteType = Array.isArray(station.siteType)
+    ? station.siteType.filter((value) => typeof value === "string")
+    : [];
+  const elevation = finiteUpstreamNumber(station.elev);
   return {
     id,
-    icao: station.icaoId || id,
-    iata: station.iataId || null,
-    name: station.site || station.name || id,
-    state: station.state || null,
-    country: station.country || null,
+    icao: typeof station.icaoId === "string" ? station.icaoId : id,
+    iata: typeof station.iataId === "string" ? station.iataId : null,
+    name: typeof station.site === "string" && station.site.trim()
+      ? station.site.trim()
+      : typeof station.name === "string" && station.name.trim()
+        ? station.name.trim()
+        : id,
+    state: typeof station.state === "string" ? station.state : null,
+    country: typeof station.country === "string" ? station.country : null,
     lat,
     lon,
-    elev: Number.isFinite(Number(station.elev)) ? Number(station.elev) : null,
+    elev: elevation,
     metar: siteType.includes("METAR"),
     taf: siteType.includes("TAF"),
   };
@@ -323,7 +342,11 @@ function normalizedAviationStation(station) {
 async function responseJsonOrEmpty(response) {
   if (response.status === 204) return [];
   if (!response.ok) throw new Error(`AWC HTTP ${response.status}`);
-  return await response.json();
+  const payload = await response.json();
+  if (!Array.isArray(payload) || payload.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+    throw new Error("AWC returned an invalid JSON record list");
+  }
+  return payload;
 }
 
 async function decodeGzipJson(response) {
@@ -331,7 +354,11 @@ async function decodeGzipJson(response) {
   const body = response.body;
   if (!body) return [];
   const stream = body.pipeThrough(new DecompressionStream("gzip"));
-  return await new Response(stream).json();
+  const payload = await new Response(stream).json();
+  if (!Array.isArray(payload) || payload.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+    throw new Error("AWC returned an invalid station catalog");
+  }
+  return payload;
 }
 
 async function loadAviationCatalog() {
@@ -368,10 +395,16 @@ function aviationSearchScore(station, query) {
 
 function parseAviationBbox(value) {
   if (typeof value !== "string") return null;
-  const parts = value.split(",").map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part))) return null;
+  const fields = value.split(",").map((part) => part.trim());
+  if (fields.length !== 4 || fields.some((part) => !/^-?\d+(?:\.\d+)?$/.test(part))) return null;
+  const parts = fields.map(Number);
+  if (parts.some((part) => !Number.isFinite(part))) return null;
   const [lat0, lon0, lat1, lon1] = parts;
-  if (lat0 < -90 || lat1 > 90 || lon0 < -180 || lon1 > 180 || lat1 <= lat0 || lon1 <= lon0) return null;
+  if (
+    lat0 < -90 || lat0 > 90 || lat1 < -90 || lat1 > 90 ||
+    lon0 < -180 || lon0 > 180 || lon1 < -180 || lon1 > 180 ||
+    lat1 <= lat0 || lon1 <= lon0
+  ) return null;
   if (lat1 - lat0 > 20 || lon1 - lon0 > 30) return null;
   return parts;
 }
@@ -457,12 +490,27 @@ function parseOgimetSynop(text, station) {
     if (columns.length < 7 || columns[0].trim() !== station) continue;
     const raw = columns.slice(6).join(",").trim();
     if (!raw.startsWith("AAXX ")) continue;
-    const [year, month, day, hour, minute] = columns.slice(1, 6).map((value) => Number(value));
+    const dateParts = columns.slice(1, 6).map((value) => value.trim());
+    if (!dateParts.every((value) => /^\d+$/.test(value))) continue;
+    const [year, month, day, hour, minute] = dateParts.map(Number);
+    if (
+      !Number.isInteger(year) || year < 2000 || year > 2100 ||
+      !Number.isInteger(month) || month < 1 || month > 12 ||
+      !Number.isInteger(day) || day < 1 || day > 31 ||
+      !Number.isInteger(hour) || hour < 0 || hour > 23 ||
+      !Number.isInteger(minute) || minute < 0 || minute > 59
+    ) continue;
     const timestamp = Date.UTC(year, month - 1, day, hour, minute);
     if (!Number.isFinite(timestamp)) continue;
+    const observed = new Date(timestamp);
+    if (
+      observed.getUTCFullYear() !== year || observed.getUTCMonth() !== month - 1 ||
+      observed.getUTCDate() !== day || observed.getUTCHours() !== hour ||
+      observed.getUTCMinutes() !== minute
+    ) continue;
     const record = {
       wmo: station,
-      observation_time: new Date(timestamp).toISOString(),
+      observation_time: observed.toISOString(),
       raw,
     };
     if (!latest || timestamp > Date.parse(latest.observation_time)) latest = record;
@@ -593,6 +641,109 @@ function modelRunsLimit(value) {
   return parsed;
 }
 
+function canonicalUtcTimestamp(value) {
+  if (typeof value !== "string") return null;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  const canonical = new Date(timestamp).toISOString();
+  if (canonical !== value && canonical.replace(".000Z", "Z") !== value) return null;
+  return timestamp;
+}
+
+function validModelShape(shape) {
+  return Boolean(
+    shape && typeof shape === "object" && !Array.isArray(shape) &&
+    ["time", "pressure_level", "latitude", "longitude"].every((key) =>
+      Number.isSafeInteger(shape[key]) && shape[key] > 0
+    )
+  );
+}
+
+function sameModelShape(left, right) {
+  return ["time", "pressure_level", "latitude", "longitude"].every((key) =>
+    left[key] === right[key]
+  );
+}
+
+function modelRunTimestamp(runId) {
+  if (!/^(\d{8})T(\d{6})Z$/.test(runId)) return null;
+  const expected = `${runId.slice(0, 4)}-${runId.slice(4, 6)}-${runId.slice(6, 8)}T${runId.slice(9, 11)}:${runId.slice(11, 13)}:${runId.slice(13, 15)}Z`;
+  return canonicalUtcTimestamp(expected);
+}
+
+function validatedModelManifest(manifest, runId) {
+  if (
+    !manifest || typeof manifest !== "object" || Array.isArray(manifest) ||
+    manifest.version !== 1 || manifest.format !== "zarr-v3" ||
+    !validModelShape(manifest.shape) ||
+    !Array.isArray(manifest.forecast_hours) ||
+    !Array.isArray(manifest.valid_times) ||
+    !Array.isArray(manifest.pressure_levels_hpa) ||
+    !Array.isArray(manifest.variables) ||
+    !manifest.variables.length ||
+    manifest.variables.some((value) => typeof value !== "string" || !value || value.length > 64) ||
+    new Set(manifest.variables).size !== manifest.variables.length
+  ) return null;
+
+  const runAt = canonicalUtcTimestamp(manifest.run_at);
+  const expectedRunAt = modelRunTimestamp(runId);
+  if (runAt === null || expectedRunAt === null || runAt !== expectedRunAt) return null;
+  if (
+    manifest.shape.time !== manifest.forecast_hours.length ||
+    manifest.shape.time !== manifest.valid_times.length ||
+    manifest.shape.pressure_level !== manifest.pressure_levels_hpa.length ||
+    !manifest.forecast_hours.length ||
+    manifest.forecast_hours.some((lead, index) =>
+      !Number.isSafeInteger(lead) || lead < 0 ||
+      (index > 0 && lead <= manifest.forecast_hours[index - 1])
+    ) ||
+    manifest.pressure_levels_hpa.some((level) =>
+      !Number.isSafeInteger(level) || level <= 0
+    ) ||
+    new Set(manifest.pressure_levels_hpa).size !== manifest.pressure_levels_hpa.length
+  ) return null;
+
+  for (let index = 0; index < manifest.valid_times.length; index += 1) {
+    const validAt = canonicalUtcTimestamp(manifest.valid_times[index]);
+    if (validAt !== runAt + manifest.forecast_hours[index] * 60 * 60 * 1000) return null;
+  }
+  return manifest;
+}
+
+function validatedModelPointer(pointer) {
+  if (
+    !pointer || typeof pointer !== "object" || Array.isArray(pointer) ||
+    pointer.version !== 1 || !validModelShape(pointer.shape) ||
+    !Array.isArray(pointer.variables) || !pointer.variables.length ||
+    pointer.variables.some((value) => typeof value !== "string" || !value || value.length > 64)
+  ) return null;
+  const runAt = canonicalUtcTimestamp(pointer.run_at);
+  if (runAt === null) return null;
+  const runId = new Date(runAt).toISOString().replace(/[-:]/g, "").replace(".000Z", "Z");
+  if (
+    !modelUploadRelativePathAllowed(`runs/${runId}/cube-manifest.json`) ||
+    pointer.cube_url !== `runs/${runId}/cube.zarr` ||
+    pointer.manifest_url !== `runs/${runId}/cube-manifest.json`
+  ) return null;
+  return { ...pointer, runId };
+}
+
+function validZarrMetadata(metadata) {
+  if (
+    !metadata || typeof metadata !== "object" || Array.isArray(metadata) ||
+    metadata.zarr_format !== 3 ||
+    !["group", "array"].includes(metadata.node_type)
+  ) return false;
+  if (metadata.node_type === "array") {
+    return Boolean(
+      Array.isArray(metadata.shape) && metadata.shape.length > 0 &&
+      metadata.shape.every((size) => Number.isSafeInteger(size) && size > 0) &&
+      typeof metadata.data_type === "string" && metadata.data_type
+    );
+  }
+  return true;
+}
+
 function modelRunPrefixId(prefix) {
   const match = /^icon-eu\/runs\/(\d{8}T\d{6}Z)\/$/.exec(prefix || "");
   return match?.[1] || null;
@@ -622,18 +773,23 @@ async function modelRunsManifest(request, env, url) {
     if (!object) continue;
     try {
       const manifest = JSON.parse(await new Response(object.body).text());
+      const validated = validatedModelManifest(manifest, runId);
+      if (!validated) {
+        console.warn("invalid_model_cube_manifest", runId);
+        continue;
+      }
       runs.push({
         id: runId,
-        run_at: manifest.run_at || null,
-        forecast_hours: manifest.forecast_hours || [],
-        valid_times: manifest.valid_times || [],
-        shape: manifest.shape || null,
-        variables: manifest.variables || [],
+        run_at: validated.run_at,
+        forecast_hours: validated.forecast_hours,
+        valid_times: validated.valid_times,
+        shape: validated.shape,
+        variables: validated.variables,
         cube_url: `runs/${runId}/cube.zarr`,
         manifest_url: relativeManifest,
       });
-    } catch {
-      // Ignore malformed/incomplete manifests; immutable cube objects remain untouched.
+    } catch (error) {
+      console.warn("invalid_model_cube_manifest", runId, String(error));
     }
   }
 
@@ -840,6 +996,49 @@ async function modelCubeUpload(request, env, url) {
   if (body.byteLength > MAX_MODEL_UPLOAD_BYTES) {
     return json(request, env, { error: "model_object_too_large" }, 413);
   }
+
+  if (relative.endsWith(".json")) {
+    let document;
+    try {
+      document = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return json(request, env, { error: "invalid_model_json" }, 400);
+    }
+    if (!document || typeof document !== "object" || Array.isArray(document)) {
+      return json(request, env, { error: "invalid_model_json" }, 400);
+    }
+
+    const manifestMatch = /^runs\/(\d{8}T\d{6}Z)\/cube-manifest\.json$/.exec(relative);
+    if (manifestMatch && !validatedModelManifest(document, manifestMatch[1])) {
+      return json(request, env, { error: "invalid_model_manifest" }, 400);
+    }
+    if (relative === "latest.json") {
+      const pointer = validatedModelPointer(document);
+      if (!pointer) return json(request, env, { error: "invalid_model_pointer" }, 400);
+      const manifestObject = await env.MODEL_CUBE.get(
+        MODEL_CUBE_KEY_PREFIX + pointer.manifest_url,
+      );
+      if (!manifestObject) return json(request, env, { error: "model_manifest_missing" }, 400);
+      let manifest;
+      try {
+        manifest = JSON.parse(await new Response(manifestObject.body).text());
+      } catch {
+        return json(request, env, { error: "invalid_model_manifest" }, 400);
+      }
+      const validated = validatedModelManifest(manifest, pointer.runId);
+      if (
+        !validated || validated.run_at !== pointer.run_at ||
+        !sameModelShape(validated.shape, pointer.shape) ||
+        JSON.stringify(validated.variables) !== JSON.stringify(pointer.variables)
+      ) {
+        return json(request, env, { error: "invalid_model_pointer" }, 400);
+      }
+    }
+    if (relative.endsWith("/zarr.json") && !validZarrMetadata(document)) {
+      return json(request, env, { error: "invalid_zarr_metadata" }, 400);
+    }
+  }
+
   const key = MODEL_CUBE_KEY_PREFIX + relative;
   const contentType = request.headers.get("content-type") || modelContentType(relative);
   await env.MODEL_CUBE.put(key, body, { httpMetadata: { contentType } });

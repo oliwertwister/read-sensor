@@ -2526,3 +2526,19 @@ a { color: #58a6ff; }
   .monitor-grid,
   .monitor-meters { grid-template-columns:1fr; }
 }
+.offline-demo-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid #d29922;
+  border-radius: 9px;
+  background: #2b2110;
+  color: #f0c674;
+  font-weight: 700;
+}
+.offline-demo .leaflet-container {
+  background-color: #e8eef2;
+  background-image:
+    linear-gradient(rgba(60, 85, 100, .12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(60, 85, 100, .12) 1px, transparent 1px);
+  background-size: 32px 32px;
+}

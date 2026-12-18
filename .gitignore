@@ -4,6 +4,7 @@ node_modules/
 *.log
 sensor.log
 assets
+.offline-demo/
 
 sensor-latest.json
 history.json

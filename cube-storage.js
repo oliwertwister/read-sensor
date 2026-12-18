@@ -52,6 +52,9 @@
     if (!Number.isInteger(bounded) || bounded < 1 || bounded > 16) {
       throw new RangeError("Model run limit must be an integer from 1 to 16");
     }
+    if (window.READ_SENSOR_CONFIG?.offlineDemo) {
+      return { version: 1, count: 0, runs: [], reason: "offline_demo" };
+    }
     if (!API_BASE) return { version: 1, count: 0, runs: [], reason: "api_base_missing" };
     const response = await fetch(`${API_BASE}/api/v1/model-runs?limit=${bounded}`, { cache: "no-store" });
     if (response.status === 503) return { version: 1, count: 0, runs: [], reason: "cube_not_published" };
@@ -61,6 +64,10 @@
 
   async function connect() {
     if (statePromise) return statePromise;
+    if (window.READ_SENSOR_CONFIG?.offlineDemo) {
+      statePromise = Promise.resolve({ available: false, reason: "offline_demo" });
+      return statePromise;
+    }
     statePromise = (async () => {
       if (!API_BASE) return { available: false, reason: "api_base_missing" };
       const response = await fetch(`${READ_PREFIX}/latest.json`, { cache: "no-store" });
