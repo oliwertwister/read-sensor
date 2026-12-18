@@ -209,7 +209,7 @@ cloudpickle==3.1.3 \
 configobj==5.0.9 \
     --hash=sha256:03c881bbf23aa07bccf1b837005975993c4ab4427ba57f959afdd9d1a2386848 \
     --hash=sha256:1ba10c5b6ee16229c79a05047aeda2b55eb4e80d7c7d8ecf17ec1ca600c79882
-dask==2026.11.0 \
+dask[array]==2026.11.0 \
     --hash=sha256:3d826d9448c6834ccd1e0a9c932caa249e5a138aee254db791a0153c0a357f6d \
     --hash=sha256:75448e361e733aff98a57e2075a2a2398329c60eb6c567a3aa35de91970f1c7e
 defusedxml==0.7.1 \
@@ -830,8 +830,8 @@ pyresample==1.35.0 \
     --hash=sha256:ebc87f3824c914c9a929fdcfc13437ee669772b913ee552c681af28e9651872f \
     --hash=sha256:ec74017e58a5d6b6a31baa79f5f4acce51ddbfb3f90b69cdb078f86ad23f88bf \
     --hash=sha256:eda8bf48acfaeab282ac85495fc210b2f2081dd27738d0aadac0a4b99ffa275c
-pyspectral==0.14.3 \
-    --hash=sha256:b3c519d16ebb63b0dab96ad49ef67429415e97ec8890c6665769464402ba87a8
+pyspectral==0.14.4 \
+    --hash=sha256:2b3c9bed9b7e7776ab343490802149bc6077ee422c1d3f95c968d2ac5c258a4a
 python-dateutil==4.0.0 \
     --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \
     --hash=sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06
@@ -999,7 +999,7 @@ requests==2.34.2 \
 rioxarray==0.25.2 \
     --hash=sha256:23366636f13b37570016cb32cc26933ce468600967695e72d92529caccaa0d6a \
     --hash=sha256:97b639bbc6c7e08638f8eacf20bca0153b751ef40cdbe2f304aaf77173e7d735
-satpy==0.60.0 \
+satpy[generic-image]==0.60.0 \
     --hash=sha256:0ac0544f7464e294cf3f87b5568c6bbbb6432dedbe6b4bf430a2390494830da3 \
     --hash=sha256:618af895696247b048f27ed58588eb581593ee164a72db6aa5b368c783ddddb1
 scipy==1.18.1 \
